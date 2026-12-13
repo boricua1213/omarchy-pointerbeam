@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "id": "io.github.boricua1213.pointerbeam",
+  "name": "PointerBeam",
+  "version": "1.0.0",
+  "author": "boricua1213",
+  "license": "MIT",
+  "description": "Double-tap Ctrl to dim every screen except a spotlight around the mouse pointer, so you can find it at a glance. The spotlight follows the pointer and closes with Escape.",
+  "kinds": ["service"],
+  "keepLoaded": true,
+  "entryPoints": { "service": "Service.qml" }
+}

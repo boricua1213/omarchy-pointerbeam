@@ -1,0 +1,136 @@
+#!/bin/bash
+# pointerbeam-binds: add, remove or check PointerBeam's Hyprland bindings.
+#
+# PointerBeam needs a double-tap Ctrl and an Escape binding in Hyprland. This
+# script writes one marked block at the end of ~/.config/hypr/bindings.lua that
+# loads hypr/pointerbeam.lua from the installed plugin. The block does nothing
+# if the plugin is gone, so removing the plugin first never breaks Hyprland.
+# bindings.lua is backed up before every change. Nothing here runs on its own.
+
+set -euo pipefail
+
+PLUGIN_ID="io.github.boricua1213.pointerbeam"
+BINDINGS="${XDG_CONFIG_HOME:-$HOME/.config}/hypr/bindings.lua"
+BEGIN="-- >>> $PLUGIN_ID (added by pointerbeam-binds; remove with: pointerbeam-binds remove)"
+END="-- <<< $PLUGIN_ID"
+
+usage() {
+  cat <<EOF
+Usage: pointerbeam-binds install|remove|status
+
+  install  Add the PointerBeam block to $BINDINGS and reload Hyprland
+  remove   Take the block out again and reload Hyprland
+  status   Show whether the block is present and the bindings are live
+EOF
+}
+
+die() {
+  echo "pointerbeam-binds: $*" >&2
+  exit 1
+}
+
+has_block() {
+  [[ -f $BINDINGS ]] && grep -qxF -- "$END" "$BINDINGS"
+}
+
+require_bindings() {
+  if [[ ! -f $BINDINGS ]]; then
+    die "$BINDINGS not found. PointerBeam needs Omarchy's Lua Hyprland config (bindings.lua); classic hyprland.conf setups aren't supported."
+  fi
+}
+
+backup() {
+  local copy
+  copy="$BINDINGS.bak.$(date +%s)"
+  local n=1
+  while [[ -e $copy ]]; do copy="$BINDINGS.bak.$(date +%s).$n"; n=$((n + 1)); done
+  cp -p -- "$BINDINGS" "$copy"
+  echo "Backed up $BINDINGS to $copy"
+}
+
+reload() {
+  command -v hyprctl >/dev/null 2>&1 || return 0
+  [[ -n ${HYPRLAND_INSTANCE_SIGNATURE:-} ]] || { echo "Hyprland isn't running here; the change applies at next login."; return 0; }
+  hyprctl reload >/dev/null
+  sleep 0.5
+  local errors
+  errors=$(hyprctl configerrors 2>/dev/null | sed '/^[[:space:]]*$/d')
+  if [[ -n $errors ]]; then
+    echo "Hyprland reported config errors:" >&2
+    echo "$errors" >&2
+    return 1
+  fi
+}
+
+live_binds() {
+  command -v hyprctl >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 || { echo "unknown"; return; }
+  hyprctl binds -j 2>/dev/null \
+    | jq -r '[.[] | select(.description | test("PointerBeam"))] | length' 2>/dev/null \
+    || echo "unknown"
+}
+
+install() {
+  require_bindings
+  if has_block; then
+    echo "PointerBeam bindings are already in $BINDINGS."
+    reload
+    return
+  fi
+  backup
+  cat >>"$BINDINGS" <<EOF
+
+$BEGIN
+do
+  local file = os.getenv("HOME") .. "/.config/omarchy/plugins/$PLUGIN_ID/hypr/pointerbeam.lua"
+  local handle = io.open(file, "r")
+  if handle then
+    handle:close()
+    dofile(file)
+  end
+end
+$END
+EOF
+  echo "Added the PointerBeam block to $BINDINGS."
+  reload
+  echo "Double-tap Ctrl to find your pointer."
+}
+
+remove() {
+  require_bindings
+  if ! has_block; then
+    echo "No PointerBeam block in $BINDINGS."
+    return
+  fi
+  backup
+  local tmp
+  tmp=$(mktemp "$BINDINGS.XXXXXX")
+  # Drop the block and the one blank line install put before it.
+  awk -v end="$END" -v prefix="-- >>> $PLUGIN_ID" '
+    index($0, prefix) == 1 { skipping = 1; if (held) { held = 0; blank = "" } ; next }
+    skipping { if ($0 == end) skipping = 0; next }
+    /^[[:space:]]*$/ { if (held) print blank; held = 1; blank = $0; next }
+    { if (held) { print blank; held = 0 } ; print }
+    END { if (held) print blank }
+  ' "$BINDINGS" >"$tmp"
+  cat "$tmp" >"$BINDINGS"
+  rm -f -- "$tmp"
+  echo "Removed the PointerBeam block from $BINDINGS."
+  reload
+}
+
+status() {
+  if has_block; then
+    echo "Block in $BINDINGS: present"
+  else
+    echo "Block in $BINDINGS: absent"
+  fi
+  echo "Live PointerBeam bindings in Hyprland: $(live_binds)"
+}
+
+case "${1:-}" in
+  install) install ;;
+  remove) remove ;;
+  status) status ;;
+  -h|--help|help) usage ;;
+  *) usage >&2; exit 2 ;;
+esac
